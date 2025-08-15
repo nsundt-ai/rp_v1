@@ -23,11 +23,14 @@ from app.providers.factory import create_provider
 from app.scenarios.loader import load_scenarios
 from app.database import get_db, InteractionSession, EvaluationResult
 from app.evidence.classifier import EvidenceClassifier
+from app.agents.coordinator import AgentCoordinator
+from app.evaluation.pipeline import run_evaluation
 
 router = APIRouter()
 
 _sessions: Dict[str, Dict[str, Any]] = {}
 _scenarios_cache: Dict[str, Any] | None = None
+_coordinator: AgentCoordinator | None = None
 
 
 def get_scenarios() -> Dict[str, Any]:
@@ -36,6 +39,13 @@ def get_scenarios() -> Dict[str, Any]:
         base = Path("domains")
         _scenarios_cache = load_scenarios(base)
     return _scenarios_cache
+
+
+def get_coordinator() -> AgentCoordinator:
+    global _coordinator
+    if _coordinator is None:
+        _coordinator = AgentCoordinator.load_from_policies(Path("app/agents/policies"))
+    return _coordinator
 
 
 @router.get("/scenarios")
@@ -207,6 +217,7 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
         anchor_id = anchors[idx]
         session["anchors_complete"] = min(len(anchors), session["anchors_complete"] + 1)
 
+    # Append user/agent provided turn
     event = {
         "timestamp": datetime.utcnow().isoformat(),
         "speaker": turn.speaker,
@@ -217,7 +228,7 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
 
     evidence_count_before = len(session["evidence"])
 
-    # Use classifier if available
+    # Evidence from this turn
     added_constructs: List[str] = []
     clf: EvidenceClassifier | None = session.get("classifier")
     if clf:
@@ -233,6 +244,31 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
         if any(k in lower for k in ["conflict", "compromise", "tradeoff"]):
             session["evidence"].append({"construct": "conflict_resolution", "strength": 0.75})
             added_constructs.append("conflict_resolution")
+
+    # If the speaker is an agent, try to generate a reply and add it to the log
+    if turn.speaker in ("project_manager", "stakeholder"):
+        coordinator = get_coordinator()
+        # Convert existing log to OpenAI-style messages
+        convo: List[Dict[str, str]] = []
+        for e in session["log"]:
+            role = "assistant" if e["speaker"] in ("project_manager", "stakeholder") else "user"
+            convo.append({"role": role, "content": e["content"]})
+        try:
+            reply = await coordinator.generate_reply(turn.speaker, session, convo)
+        except Exception:
+            reply = None
+        if reply:
+            ai_event = {
+                "timestamp": datetime.utcnow().isoformat(),
+                "speaker": turn.speaker,
+                "content": reply,
+                "anchor_id": None,
+            }
+            session["log"].append(ai_event)
+            if clf:
+                ev2 = clf.classify_text(reply, source_type="agent", source_id=turn.speaker)
+                if ev2:
+                    session["evidence"].extend(ev2)
 
     # persist
     db_obj = db.get(InteractionSession, session_id)
@@ -287,34 +323,11 @@ async def evaluate(session_id: str, _: EvaluateRequest, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="Session not found")
     session = _sessions[session_id]
 
-    # Build weights from scenario if available
-    constructs_meta = session.get("scenario_meta", {}).get("constructs", {})
-    if constructs_meta:
-        weights = {cid: float(meta.get("weight", 0.0)) for cid, meta in constructs_meta.items()}
-    else:
-        weights = {"active_listening": 0.5, "conflict_resolution": 0.5}
-
-    aspect_scores: Dict[str, float] = {k: 0.0 for k in weights}
-
-    # Aggregate evidences by construct, using max strength as Phase 1 heuristic
-    for ev in session["evidence"]:
-        cid = ev.get("construct")
-        if cid in aspect_scores:
-            aspect_scores[cid] = max(aspect_scores[cid], float(ev.get("strength", 0.0)))
-
-    # Compute rubric score
-    rubric_score = sum(aspect_scores[k] * w for k, w in weights.items())
-
-    # Heuristic LLM score stand-in (no mock text generation; score is derived only)
-    llm_score = min(1.0, rubric_score + 0.05 * session["anchors_complete"])
-
-    combined = 0.6 * rubric_score + 0.4 * llm_score
-    confidence = 0.6 + 0.1 * session["anchors_complete"]
+    rubric_score, llm_score, combined, confidence, details = await run_evaluation(session)
 
     session["status"] = "completed"
     session["completed_at"] = datetime.utcnow()
 
-    # persist evaluation
     eval_id = str(uuid.uuid4())
     db_eval = EvaluationResult(
         id=eval_id,
@@ -324,17 +337,14 @@ async def evaluate(session_id: str, _: EvaluateRequest, db: Session = Depends(ge
             "rubric": rubric_score,
             "llm": llm_score,
             "combined": combined,
-            "aspects": aspect_scores,
-            "weights": weights,
+            "aspects": details.get("aspect_scores", {}),
+            "weights": details.get("weights", {}),
         },
         rationale={},
         confidence=confidence,
-        extra_metadata={
-            "anchors_complete": session["anchors_complete"]
-        },
+        extra_metadata={"anchors_complete": session.get("anchors_complete", 0)},
     )
     db.add(db_eval)
-    # update session row
     db_obj = db.get(InteractionSession, session_id)
     if db_obj:
         db_obj.completed_at = session["completed_at"]
@@ -346,6 +356,6 @@ async def evaluate(session_id: str, _: EvaluateRequest, db: Session = Depends(ge
         rubric_score=round(rubric_score, 3),
         llm_score=round(llm_score, 3),
         combined_score=round(combined, 3),
-        confidence=round(min(confidence, 0.95), 3),
-        details={"aspect_scores": aspect_scores, "anchors_complete": session["anchors_complete"], "weights": weights},
+        confidence=round(confidence, 3),
+        details=details,
     ) 
