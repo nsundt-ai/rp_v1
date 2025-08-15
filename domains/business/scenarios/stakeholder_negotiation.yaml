@@ -1,0 +1,37 @@
+scenario:
+  id: "business_stakeholder_negotiation_v1"
+  name: "Stakeholder Requirements Negotiation"
+  domain: "business"
+  description: "Navigate conflicting stakeholder requirements"
+
+  constructs:
+    primary:
+      - id: "active_listening"
+        weight: 0.35
+        evidence_requirements:
+          minimum_observations: 3
+          quality_threshold: 0.6
+      - id: "conflict_resolution"
+        weight: 0.35
+        evidence_requirements:
+          minimum_observations: 2
+          quality_threshold: 0.7
+    supporting:
+      - id: "communication_clarity"
+        weight: 0.10
+      - id: "domain_knowledge"
+        weight: 0.20
+
+  anchor_events:
+    - id: "conflicting_requirements"
+      description: "Stakeholders present contradictory needs"
+      required: true
+      measurement_target: "conflict_resolution"
+    - id: "hidden_concern"
+      description: "Stakeholder has unstated worry"
+      required: true
+      measurement_target: "active_listening"
+    - id: "budget_revelation"
+      description: "Budget constraint revealed"
+      required: true
+      measurement_target: "problem_solving" 
