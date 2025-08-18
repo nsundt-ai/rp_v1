@@ -73,10 +73,13 @@ with col1:
     scenario_id = st.text_input("Scenario ID", value="business_stakeholder_negotiation_v1")
 with col2:
     config_json = st.text_area("Optional Config (JSON)", value="{}")
+    auto_agent = st.selectbox("Auto-reply agent (optional)", ["", "project_manager", "stakeholder"], index=0)
 
 if st.button("Start Session", type="primary"):
     try:
         cfg = json.loads(config_json) if config_json else {}
+        if auto_agent:
+            cfg["auto_reply_agent"] = auto_agent
         resp = requests.post(f"{api_base}/sessions/start", json={
             "participant_id": participant_id,
             "scenario_id": scenario_id,

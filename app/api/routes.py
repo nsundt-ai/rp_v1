@@ -270,6 +270,32 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
                 if ev2:
                     session["evidence"].extend(ev2)
 
+    # If the speaker is the learner, optionally trigger an auto-reply from a configured agent
+    if turn.speaker == "learner":
+        auto_agent = (session.get("config") or {}).get("auto_reply_agent")
+        if auto_agent in ("project_manager", "stakeholder"):
+            coordinator = get_coordinator()
+            convo: List[Dict[str, str]] = []
+            for e in session["log"]:
+                role = "assistant" if e["speaker"] in ("project_manager", "stakeholder") else "user"
+                convo.append({"role": role, "content": e["content"]})
+            try:
+                reply = await coordinator.generate_reply(auto_agent, session, convo)
+            except Exception:
+                reply = None
+            if reply:
+                ai_event = {
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "speaker": auto_agent,
+                    "content": reply,
+                    "anchor_id": None,
+                }
+                session["log"].append(ai_event)
+                if clf:
+                    ev2 = clf.classify_text(reply, source_type="agent", source_id=auto_agent)
+                    if ev2:
+                        session["evidence"].extend(ev2)
+
     # persist
     db_obj = db.get(InteractionSession, session_id)
     if db_obj:
