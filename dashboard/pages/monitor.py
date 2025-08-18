@@ -1,6 +1,7 @@
 import requests
 import streamlit as st
 import pandas as pd
+from io import StringIO
 
 API_BASE_DEFAULT = "http://127.0.0.1:8000/api/v1"
 
@@ -39,17 +40,26 @@ with c2:
 if "detail" in st.session_state:
     det = st.session_state["detail"]
     st.subheader("Conversation")
-    st.table([{k: e.get(k) for k in ("timestamp","speaker","content","anchor_id")} for e in det.get("interaction_log", [])])
+    conv_rows = [{k: e.get(k) for k in ("timestamp","speaker","content","anchor_id")} for e in det.get("interaction_log", [])]
+    st.table(conv_rows)
 
     st.subheader("Evidence")
     ev = det.get("evidence", []) or []
-    rows = [{k: x.get(k) for k in ("timestamp","construct","strength","source")} for x in ev]
-    st.table(rows)
+    ev_rows = [{k: x.get(k) for k in ("timestamp","construct","strength","source")} for x in ev]
+    st.table(ev_rows)
 
-    # Timeline chart: turn index vs strength per construct
-    if rows:
-        # Map evidence to turn index by matching content occurrence order
-        turn_map = {i: lg.get("content") for i, lg in enumerate(det.get("interaction_log", []))}
+    cxa, cxb = st.columns(2)
+    with cxa:
+        if st.button("Download Conversation CSV"):
+            df = pd.DataFrame(conv_rows)
+            st.download_button("Save Conversation CSV", data=df.to_csv(index=False), file_name=f"conversation_{sid}.csv", mime="text/csv")
+    with cxb:
+        if st.button("Download Evidence CSV"):
+            df = pd.DataFrame(ev_rows)
+            st.download_button("Save Evidence CSV", data=df.to_csv(index=False), file_name=f"evidence_{sid}.csv", mime="text/csv")
+
+    # Timeline chart
+    if ev_rows:
         data_points = []
         for i, x in enumerate(ev):
             data_points.append({

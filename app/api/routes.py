@@ -17,6 +17,8 @@ from app.api.schemas import (
     EvaluateResponse,
     LLMTaskConfigModel,
     LLMTestCompleteRequest,
+    AgentReplyRequest,
+    AgentReplyResponse,
 )
 from app.config import get_settings
 from app.providers.factory import create_provider
@@ -308,6 +310,54 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
         turn_index=len(session["log"]) - 1,
         evidence_collected=len(session["evidence"]) - evidence_count_before,
         added_constructs=added_constructs or None,
+    )
+
+
+@router.post("/sessions/{session_id}/agent-reply", response_model=AgentReplyResponse)
+async def agent_reply(session_id: str, body: AgentReplyRequest):
+    if session_id not in _sessions:
+        raise HTTPException(status_code=404, detail="Session not found")
+    session = _sessions[session_id]
+
+    agent_id = body.agent_id
+    if agent_id not in ("project_manager", "stakeholder"):
+        raise HTTPException(status_code=400, detail="Unknown agent id")
+
+    coordinator = get_coordinator()
+    convo: List[Dict[str, str]] = []
+    for e in session["log"]:
+        role = "assistant" if e["speaker"] in ("project_manager", "stakeholder") else "user"
+        convo.append({"role": role, "content": e["content"]})
+
+    try:
+        reply = await coordinator.generate_reply(agent_id, session, convo, overrides=body.params or {})
+    except Exception:
+        reply = None
+    if not reply:
+        raise HTTPException(status_code=400, detail="Agent could not generate a reply (no provider configured?)")
+
+    event = {
+        "timestamp": datetime.utcnow().isoformat(),
+        "speaker": agent_id,
+        "content": reply,
+        "anchor_id": None,
+    }
+    session["log"].append(event)
+
+    # Evidence
+    clf: EvidenceClassifier | None = session.get("classifier")
+    added = 0
+    if clf:
+        ev = clf.classify_text(reply, source_type="agent", source_id=agent_id)
+        if ev:
+            session["evidence"].extend(ev)
+            added = len(ev)
+
+    return AgentReplyResponse(
+        appended=True,
+        turn_index=len(session["log"]) - 1,
+        content=reply,
+        evidence_collected=added,
     )
 
 

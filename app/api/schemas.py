@@ -26,6 +26,19 @@ class InteractionResponse(BaseModel):
     added_constructs: List[str] | None = None
 
 
+class AgentReplyRequest(BaseModel):
+    session_id: str
+    agent_id: str
+    params: Dict[str, Any] = {}
+
+
+class AgentReplyResponse(BaseModel):
+    appended: bool
+    turn_index: int
+    content: str
+    evidence_collected: int
+
+
 class SessionStatus(BaseModel):
     session_id: str
     status: str

@@ -157,6 +157,23 @@ if "session" in st.session_state:
             except Exception as e:
                 st.error(str(e))
 
+    st.markdown("---")
+    ar_cols = st.columns(3)
+    with ar_cols[0]:
+        ar_agent = st.selectbox("Agent to reply now", ["project_manager", "stakeholder"], index=0)
+    with ar_cols[1]:
+        ar_temp = st.number_input("Temp", min_value=0.0, max_value=2.0, value=0.7, step=0.1)
+    with ar_cols[2]:
+        ar_max = st.number_input("Max tokens", min_value=1, max_value=4000, value=256, step=16)
+    if st.button("Agent Reply Now"):
+        try:
+            payload = {"session_id": sid, "agent_id": ar_agent, "params": {"temperature": ar_temp, "max_tokens": int(ar_max)}}
+            resp = requests.post(f"{api_base}/sessions/{sid}/agent-reply", json=payload)
+            resp.raise_for_status()
+            st.success(resp.json())
+        except Exception as e:
+            st.error(str(e))
+
 else:
     st.info("Start a session first.")
 
