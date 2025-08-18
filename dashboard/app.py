@@ -66,6 +66,30 @@ with st.sidebar:
     st.header("Pages")
     st.markdown("- Configuration\n- Live Monitor\n- Analysis\n- Comparison")
 
+    with st.expander("LLM quick config"):
+        q_task = st.text_input("Task", key="qc_task", value="agent_reply")
+        q_provider = st.selectbox("Provider", ["openai", "anthropic", "vertex", ""], index=0, key="qc_provider")
+        q_model = st.text_input("Model", key="qc_model", value="")
+        q_params = st.text_area("Params (JSON)", key="qc_params", value=json.dumps({"temperature": 0.7, "max_tokens": 256}, indent=2))
+        cqa, cqb = st.columns(2)
+        with cqa:
+            if st.button("Save", key="qc_save"):
+                try:
+                    payload = {"task": q_task, "provider": q_provider, "model": q_model, "params": json.loads(q_params or "{}")}
+                    r = requests.post(f"{api_base}/providers/config", json=payload)
+                    r.raise_for_status()
+                    st.success("Saved")
+                except Exception as e:
+                    st.error(str(e))
+        with cqb:
+            if st.button("Show All", key="qc_show"):
+                try:
+                    r = requests.get(f"{api_base}/providers/config")
+                    r.raise_for_status()
+                    st.json(r.json())
+                except Exception as e:
+                    st.error(str(e))
+
 st.subheader("Start Session")
 col1, col2 = st.columns(2)
 with col1:

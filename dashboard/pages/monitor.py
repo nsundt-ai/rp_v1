@@ -1,5 +1,6 @@
 import requests
 import streamlit as st
+import pandas as pd
 
 API_BASE_DEFAULT = "http://127.0.0.1:8000/api/v1"
 
@@ -43,4 +44,21 @@ if "detail" in st.session_state:
     st.subheader("Evidence")
     ev = det.get("evidence", []) or []
     rows = [{k: x.get(k) for k in ("timestamp","construct","strength","source")} for x in ev]
-    st.table(rows) 
+    st.table(rows)
+
+    # Timeline chart: turn index vs strength per construct
+    if rows:
+        # Map evidence to turn index by matching content occurrence order
+        turn_map = {i: lg.get("content") for i, lg in enumerate(det.get("interaction_log", []))}
+        data_points = []
+        for i, x in enumerate(ev):
+            data_points.append({
+                "turn": i,
+                "construct": x.get("construct"),
+                "strength": float(x.get("strength", 0.0)),
+            })
+        df = pd.DataFrame(data_points)
+        if not df.empty:
+            for construct in sorted(df["construct"].unique()):
+                sub = df[df["construct"] == construct][["turn","strength"]].set_index("turn")
+                st.line_chart(sub, height=150) 
