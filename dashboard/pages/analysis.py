@@ -28,4 +28,10 @@ if "analysis" in st.session_state:
     if aspects:
         st.bar_chart(aspects)
     else:
-        st.info("No aspect scores found.") 
+        st.info("No aspect scores found.")
+
+    suff = res.get("details", {}).get("sufficiency", {})
+    if suff:
+        st.subheader("Evidence Sufficiency")
+        rows = [{"construct": k, "sufficient": bool(v)} for k, v in suff.items()]
+        st.table(rows) 

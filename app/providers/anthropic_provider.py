@@ -20,8 +20,9 @@ class AnthropicProvider(LLMProvider):
         self.model = model
 
     async def complete(self, messages: List[Dict], temperature: float = 0.7, max_tokens: int = 512, **kwargs) -> CompletionResponse:
+        used_model = kwargs.pop("model", None) or self.model
+
         def _call() -> Any:
-            # Convert OpenAI-style messages to Anthropic messages
             converted = []
             for m in messages:
                 role = m.get("role", "user")
@@ -31,7 +32,7 @@ class AnthropicProvider(LLMProvider):
                 else:
                     converted.append({"role": role, "content": content})
             return self._client.messages.create(
-                model=self.model,
+                model=used_model,
                 max_tokens=max_tokens,
                 temperature=temperature,
                 messages=converted,
@@ -47,9 +48,9 @@ class AnthropicProvider(LLMProvider):
         }
         return CompletionResponse(
             content=text,
-            model=self.model,
+            model=used_model,
             provider="anthropic",
-            usage=usage_dict,  # note keys differ from OpenAI
+            usage=usage_dict,
             finish_reason=getattr(resp, "stop_reason", "stop"),
             timestamp=datetime.utcnow(),
             metadata={"api": "messages.create"},

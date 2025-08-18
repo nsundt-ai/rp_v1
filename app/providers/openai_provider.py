@@ -21,9 +21,11 @@ class OpenAIProvider(LLMProvider):
         self.model = model
 
     async def complete(self, messages: List[Dict], temperature: float = 0.7, max_tokens: int = 512, **kwargs) -> CompletionResponse:
+        used_model = kwargs.pop("model", None) or self.model
+
         def _call() -> Any:
             return self._client.chat.completions.create(
-                model=self.model,
+                model=used_model,
                 messages=messages,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -41,12 +43,14 @@ class OpenAIProvider(LLMProvider):
         }
         return CompletionResponse(
             content=content or "",
-            model=self.model,
+            model=used_model,
             provider="openai",
             usage=usage_dict,
             finish_reason=finish or "stop",
             timestamp=datetime.utcnow(),
-            metadata={"api": "chat.completions"},
+            metadata={
+                "api": "chat.completions"
+            },
         )
 
     def get_model_info(self) -> ModelInfo:

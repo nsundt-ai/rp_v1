@@ -17,16 +17,21 @@ class VertexProvider(LLMProvider):
             ) from exc
         import vertexai as _vx  # type: ignore
         _vx.init(project=project_id, location=location)
-        self._model = GenerativeModel(model)
+        self._factory = lambda m: GenerativeModel(m)
         self.model = model
 
     async def complete(self, messages: List[Dict], temperature: float = 0.7, max_tokens: int = 512, **kwargs) -> CompletionResponse:
+        used_model = kwargs.pop("model", None) or self.model
         prompt = "\n".join(m.get("content", "") for m in messages)
-        resp = await self._model.generate_content_async(prompt, generation_config={"temperature": temperature, "max_output_tokens": max_tokens})
+        model = self._factory(used_model)
+        resp = await model.generate_content_async(prompt, generation_config={
+            "temperature": temperature,
+            "max_output_tokens": max_tokens
+        })
         text = resp.text or ""
         return CompletionResponse(
             content=text,
-            model=self.model,
+            model=used_model,
             provider="vertex",
             usage={},
             finish_reason="stop",

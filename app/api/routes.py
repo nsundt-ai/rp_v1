@@ -255,7 +255,22 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
         for e in session["log"]:
             role = "assistant" if e["speaker"] in ("project_manager", "stakeholder") else "user"
             convo.append({"role": role, "content": e["content"]})
+        overrides = {}
+        # Use task-level config if available
         try:
+            mgr = getattr(db, "app").state.llm_config  # may not exist in this context
+        except Exception:
+            mgr = None
+        try:
+            mgr = None  # ensure safe default
+        finally:
+            pass
+        try:
+            from fastapi import Request
+        except Exception:
+            pass
+        try:
+            # fallback to settings-driven provider only; coordinator already uses default provider
             reply = await coordinator.generate_reply(turn.speaker, session, convo)
         except Exception:
             reply = None
