@@ -51,7 +51,9 @@ st.title("🔬 Educational Assessment Research Platform - MVP")
 with st.sidebar:
     st.header("Backend")
     use_auto = st.checkbox("Auto-start backend", value=True)
-    api_base = st.text_input("API Base URL", API_BASE_DEFAULT)
+    # Share API base with pages
+    api_base = st.text_input("API Base URL", st.session_state.get("api_base", API_BASE_DEFAULT))
+    st.session_state["api_base"] = api_base
 
     status_placeholder = st.empty()
     if use_auto:
@@ -59,6 +61,10 @@ with st.sidebar:
         status_placeholder.info(msg if ok else f"⚠️ {msg}")
     else:
         status_placeholder.info("Auto-start disabled")
+
+    st.markdown("---")
+    st.header("Pages")
+    st.markdown("- Configuration\n- Live Monitor\n- Analysis\n- Comparison")
 
 st.subheader("Start Session")
 col1, col2 = st.columns(2)
@@ -78,6 +84,7 @@ if st.button("Start Session", type="primary"):
         })
         resp.raise_for_status()
         st.session_state["session"] = resp.json()
+        st.session_state["last_sid"] = resp.json().get("session_id")
         st.success(resp.json())
     except Exception as e:
         st.error(str(e))

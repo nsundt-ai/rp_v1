@@ -42,4 +42,5 @@ if "detail" in st.session_state:
 
     st.subheader("Evidence")
     ev = det.get("evidence", []) or []
-    st.table([{k: x.get(k) for k in ("timestamp","construct","strength","source")} ] for x in ev) 
+    rows = [{k: x.get(k) for k in ("timestamp","construct","strength","source")} for x in ev]
+    st.table(rows) 
