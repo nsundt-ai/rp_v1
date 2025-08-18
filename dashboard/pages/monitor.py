@@ -39,9 +39,37 @@ with c2:
 
 if "detail" in st.session_state:
     det = st.session_state["detail"]
+
+    # Scenario anchors for progress
+    total_anchors = 0
+    anchors_list = []
+    try:
+        sc = requests.get(f"{api_base}/scenarios").json()
+        scenario = sc.get(det.get("scenario_id"), {})
+        anchors_list = scenario.get("anchors", []) or []
+        total_anchors = len(anchors_list)
+    except Exception:
+        pass
+
+    # Conversation with anchor badges
     st.subheader("Conversation")
-    conv_rows = [{k: e.get(k) for k in ("timestamp","speaker","content","anchor_id")} for e in det.get("interaction_log", [])]
+    conv_rows = []
+    seen_anchors = set()
+    for e in det.get("interaction_log", []) or []:
+        anchor = e.get("anchor_id")
+        if anchor:
+            seen_anchors.add(anchor)
+        conv_rows.append({
+            "timestamp": e.get("timestamp"),
+            "speaker": e.get("speaker"),
+            "content": e.get("content"),
+            "anchor": anchor or "",
+        })
     st.table(conv_rows)
+
+    # Anchor progress
+    if total_anchors:
+        st.info(f"Anchors completed: {len(seen_anchors)}/{total_anchors}  — required: {', '.join(anchors_list) if anchors_list else 'n/a'}")
 
     st.subheader("Evidence")
     ev = det.get("evidence", []) or []
