@@ -31,25 +31,27 @@ class AgentCoordinator:
         conversation: List[Dict[str, str]],
         task: str = "agent_reply",
         overrides: Optional[Dict[str, Any]] = None,
+        provider_name: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> Optional[str]:
         ch = self.characters.get(speaker_id)
         if not ch:
             return None
 
-        # Build messages
         system_prompt = ch.build_system_prompt(session_meta.get("scenario_meta", {}))
         messages = [{"role": "system", "content": system_prompt}] + conversation
 
-        # Provider selection (task-level via LLMConfigManager handled in routes)
         settings = get_settings()
-        provider_name = settings.llm_provider
-        provider = create_provider(provider_name)
+        chosen_provider = provider_name or settings.llm_provider
+        provider = create_provider(chosen_provider)
         if not provider:
             return None
 
         params = {"temperature": 0.7, "max_tokens": 256}
         if overrides:
             params.update(overrides)
+        if model:
+            params["model"] = model
 
         resp = await provider.complete(messages=messages, **params)
         return resp.content.strip() if resp and resp.content else None 

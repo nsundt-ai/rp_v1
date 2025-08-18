@@ -204,7 +204,7 @@ async def start_session(payload: StartSessionRequest, db: Session = Depends(get_
 
 
 @router.post("/sessions/{session_id}/interact", response_model=InteractionResponse)
-async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends(get_db)):
+async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends(get_db), request: Request = None):
     if session_id not in _sessions:
         raise HTTPException(status_code=404, detail="Session not found")
 
@@ -250,44 +250,36 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
     # If the speaker is an agent, try to generate a reply and add it to the log
     if turn.speaker in ("project_manager", "stakeholder"):
         coordinator = get_coordinator()
-        # Convert existing log to OpenAI-style messages
         convo: List[Dict[str, str]] = []
         for e in session["log"]:
             role = "assistant" if e["speaker"] in ("project_manager", "stakeholder") else "user"
             convo.append({"role": role, "content": e["content"]})
+        # task-level overrides
         overrides = {}
-        # Use task-level config if available
+        provider_name = None
+        model = None
         try:
-            mgr = getattr(db, "app").state.llm_config  # may not exist in this context
-        except Exception:
-            mgr = None
-        try:
-            mgr = None  # ensure safe default
-        finally:
-            pass
-        try:
-            from fastapi import Request
+            mgr = request.app.state.llm_config
+            cfg = mgr.get("agent_reply")
+            if cfg:
+                provider_name = cfg.provider
+                model = cfg.model
+                overrides = cfg.params or {}
         except Exception:
             pass
         try:
-            # fallback to settings-driven provider only; coordinator already uses default provider
-            reply = await coordinator.generate_reply(turn.speaker, session, convo)
+            reply = await coordinator.generate_reply(turn.speaker, session, convo, overrides=overrides, provider_name=provider_name, model=model)
         except Exception:
             reply = None
         if reply:
-            ai_event = {
-                "timestamp": datetime.utcnow().isoformat(),
-                "speaker": turn.speaker,
-                "content": reply,
-                "anchor_id": None,
-            }
+            ai_event = {"timestamp": datetime.utcnow().isoformat(), "speaker": turn.speaker, "content": reply, "anchor_id": None}
             session["log"].append(ai_event)
             if clf:
                 ev2 = clf.classify_text(reply, source_type="agent", source_id=turn.speaker)
                 if ev2:
                     session["evidence"].extend(ev2)
 
-    # If the speaker is the learner, optionally trigger an auto-reply from a configured agent
+    # If the speaker is the learner, optionally trigger an auto-reply
     if turn.speaker == "learner":
         auto_agent = (session.get("config") or {}).get("auto_reply_agent")
         if auto_agent in ("project_manager", "stakeholder"):
@@ -296,17 +288,24 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
             for e in session["log"]:
                 role = "assistant" if e["speaker"] in ("project_manager", "stakeholder") else "user"
                 convo.append({"role": role, "content": e["content"]})
+            overrides = {}
+            provider_name = None
+            model = None
             try:
-                reply = await coordinator.generate_reply(auto_agent, session, convo)
+                mgr = request.app.state.llm_config
+                cfg = mgr.get("agent_reply")
+                if cfg:
+                    provider_name = cfg.provider
+                    model = cfg.model
+                    overrides = cfg.params or {}
+            except Exception:
+                pass
+            try:
+                reply = await coordinator.generate_reply(auto_agent, session, convo, overrides=overrides, provider_name=provider_name, model=model)
             except Exception:
                 reply = None
             if reply:
-                ai_event = {
-                    "timestamp": datetime.utcnow().isoformat(),
-                    "speaker": auto_agent,
-                    "content": reply,
-                    "anchor_id": None,
-                }
+                ai_event = {"timestamp": datetime.utcnow().isoformat(), "speaker": auto_agent, "content": reply, "anchor_id": None}
                 session["log"].append(ai_event)
                 if clf:
                     ev2 = clf.classify_text(reply, source_type="agent", source_id=auto_agent)
@@ -329,7 +328,7 @@ async def interact(session_id: str, turn: InteractionTurn, db: Session = Depends
 
 
 @router.post("/sessions/{session_id}/agent-reply", response_model=AgentReplyResponse)
-async def agent_reply(session_id: str, body: AgentReplyRequest):
+async def agent_reply(session_id: str, body: AgentReplyRequest, request: Request):
     if session_id not in _sessions:
         raise HTTPException(status_code=404, detail="Session not found")
     session = _sessions[session_id]
@@ -344,22 +343,29 @@ async def agent_reply(session_id: str, body: AgentReplyRequest):
         role = "assistant" if e["speaker"] in ("project_manager", "stakeholder") else "user"
         convo.append({"role": role, "content": e["content"]})
 
+    provider_name = None
+    model = None
+    overrides = body.params or {}
     try:
-        reply = await coordinator.generate_reply(agent_id, session, convo, overrides=body.params or {})
+        mgr = request.app.state.llm_config
+        cfg = mgr.get("agent_reply")
+        if cfg:
+            provider_name = provider_name or cfg.provider
+            model = model or cfg.model
+            overrides = {**(cfg.params or {}), **overrides}
+    except Exception:
+        pass
+
+    try:
+        reply = await coordinator.generate_reply(agent_id, session, convo, overrides=overrides, provider_name=provider_name, model=model)
     except Exception:
         reply = None
     if not reply:
         raise HTTPException(status_code=400, detail="Agent could not generate a reply (no provider configured?)")
 
-    event = {
-        "timestamp": datetime.utcnow().isoformat(),
-        "speaker": agent_id,
-        "content": reply,
-        "anchor_id": None,
-    }
+    event = {"timestamp": datetime.utcnow().isoformat(), "speaker": agent_id, "content": reply, "anchor_id": None}
     session["log"].append(event)
 
-    # Evidence
     clf: EvidenceClassifier | None = session.get("classifier")
     added = 0
     if clf:
@@ -368,12 +374,7 @@ async def agent_reply(session_id: str, body: AgentReplyRequest):
             session["evidence"].extend(ev)
             added = len(ev)
 
-    return AgentReplyResponse(
-        appended=True,
-        turn_index=len(session["log"]) - 1,
-        content=reply,
-        evidence_collected=added,
-    )
+    return AgentReplyResponse(appended=True, turn_index=len(session["log"]) - 1, content=reply, evidence_collected=added)
 
 
 @router.get("/sessions/{session_id}/status", response_model=SessionStatus)
@@ -409,12 +410,21 @@ async def session_detail(session_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/sessions/{session_id}/evaluate", response_model=EvaluateResponse)
-async def evaluate(session_id: str, _: EvaluateRequest, db: Session = Depends(get_db)):
+async def evaluate(session_id: str, _: EvaluateRequest, db: Session = Depends(get_db), request: Request = None):
     if session_id not in _sessions:
         raise HTTPException(status_code=404, detail="Session not found")
     session = _sessions[session_id]
 
-    rubric_score, llm_score, combined, confidence, details = await run_evaluation(session)
+    llm_overrides = {}
+    try:
+        mgr = request.app.state.llm_config
+        cfg = mgr.get("evaluation")
+        if cfg:
+            llm_overrides = {"provider": cfg.provider, "model": cfg.model, **(cfg.params or {})}
+    except Exception:
+        pass
+
+    rubric_score, llm_score, combined, confidence, details = await run_evaluation(session, llm_overrides=llm_overrides)
 
     session["status"] = "completed"
     session["completed_at"] = datetime.utcnow()
@@ -424,13 +434,7 @@ async def evaluate(session_id: str, _: EvaluateRequest, db: Session = Depends(ge
         id=eval_id,
         session_id=session_id,
         evaluator_type="combined",
-        scores={
-            "rubric": rubric_score,
-            "llm": llm_score,
-            "combined": combined,
-            "aspects": details.get("aspect_scores", {}),
-            "weights": details.get("weights", {}),
-        },
+        scores={"rubric": rubric_score, "llm": llm_score, "combined": combined, "aspects": details.get("aspect_scores", {}), "weights": details.get("weights", {})},
         rationale={},
         confidence=confidence,
         extra_metadata={"anchors_complete": session.get("anchors_complete", 0)},
@@ -442,11 +446,4 @@ async def evaluate(session_id: str, _: EvaluateRequest, db: Session = Depends(ge
         db_obj.status = "completed"
     db.commit()
 
-    return EvaluateResponse(
-        session_id=session_id,
-        rubric_score=round(rubric_score, 3),
-        llm_score=round(llm_score, 3),
-        combined_score=round(combined, 3),
-        confidence=round(confidence, 3),
-        details=details,
-    ) 
+    return EvaluateResponse(session_id=session_id, rubric_score=round(rubric_score, 3), llm_score=round(llm_score, 3), combined_score=round(combined, 3), confidence=round(confidence, 3), details=details) 
